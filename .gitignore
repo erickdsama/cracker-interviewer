@@ -56,3 +56,5 @@ uploads/
 data/
 target/
 models/*.bin
+audio/models/*.bin
+audio/models/*.part
