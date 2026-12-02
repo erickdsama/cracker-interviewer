@@ -1,0 +1,64 @@
+# Local stack: Postgres, API (FastAPI), worker (Go/River), audio service (Rust/Whisper).
+# The web app runs from the cracker-interviewer repo with `npm run dev` (http://localhost:5173).
+#
+#   cp .env.example .env   # add keys if you want real voice / Claude
+#   docker compose up --build
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: cracker
+      POSTGRES_PASSWORD: cracker
+      POSTGRES_DB: cracker
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cracker"]
+      interval: 2s
+      retries: 30
+
+  # Creates River's tables before the API can enqueue jobs.
+  river-migrate:
+    build: ./worker
+    command: ["migrate"]
+    environment:
+      DATABASE_URL: postgres://cracker:cracker@db:5432/cracker
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    build: ./api
+    env_file: [{path: .env, required: false}]
+    environment:
+      DATABASE_URL: postgresql+psycopg://cracker:cracker@db:5432/cracker
+      STORAGE_DIR: /data
+      CORS_ORIGINS: '["http://localhost:5173"]'
+    ports: ["8000:8000"]
+    volumes: [files:/data]
+    depends_on:
+      river-migrate: {condition: service_completed_successfully}
+
+  worker:
+    build: ./worker
+    env_file: [{path: .env, required: false}]
+    environment:
+      DATABASE_URL: postgres://cracker:cracker@db:5432/cracker
+      STORAGE_DIR: /data
+      AUDIO_URL: http://audio:8090
+    volumes: [files:/data]
+    depends_on:
+      river-migrate: {condition: service_completed_successfully}
+      api: {condition: service_started}
+
+  audio:
+    build: ./audio
+    environment:
+      STORAGE_DIR: /data
+      WHISPER_MODEL: /models/ggml-small.bin
+    volumes:
+      - files:/data:ro
+      - ./audio/models:/models:ro
+
+volumes:
+  pgdata:
+  files:
