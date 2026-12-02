@@ -1,0 +1,9 @@
+{
+  "name": "Cracker: práctica de entrevistas",
+  "short_name": "Cracker",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E1014",
+  "theme_color": "#0E1014",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
