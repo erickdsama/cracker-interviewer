@@ -34,6 +34,10 @@ class Settings(BaseSettings):
 
     max_upload_mb: int = 10
 
+    # Code sandbox gateway (Go, in front of Piston). "fake" is for tests only.
+    runner_url: str = "http://localhost:8092"
+    max_runs_per_session: int = 80
+
     # Job queue: "river" inserts into River's tables; "memory" is for tests.
     queue_backend: str = "river"
 

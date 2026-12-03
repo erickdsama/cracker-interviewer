@@ -7,6 +7,7 @@ os.environ["QUEUE_BACKEND"] = "memory"
 os.environ["VOICE_PROVIDER"] = "fake"
 os.environ["STORAGE_DIR"] = tempfile.mkdtemp(prefix="cracker-test-")
 os.environ["MONTHLY_MINUTES_QUOTA"] = "40"
+os.environ["RUNNER_URL"] = "fake"
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402

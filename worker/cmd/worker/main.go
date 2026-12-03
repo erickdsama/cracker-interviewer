@@ -2,12 +2,14 @@
 // sweeper that pauses sessions whose client disappeared.
 //
 //	worker migrate   apply River's tables (run before the API enqueues anything)
+//	worker runner    run the code sandbox gateway (internal HTTP, in front of Piston)
 //	worker           run the job processor
 package main
 
 import (
 	"context"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -23,6 +25,7 @@ import (
 	"github.com/erickdsama/cracker-interviewer-api/worker/internal/audio"
 	"github.com/erickdsama/cracker-interviewer-api/worker/internal/jobs"
 	"github.com/erickdsama/cracker-interviewer-api/worker/internal/llm"
+	"github.com/erickdsama/cracker-interviewer-api/worker/internal/sandbox"
 	"github.com/erickdsama/cracker-interviewer-api/worker/internal/store"
 )
 
@@ -37,6 +40,18 @@ func main() {
 	log := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	if len(os.Args) > 1 && os.Args[1] == "runner" {
+		addr := env("RUNNER_BIND", ":8092")
+		srv := &http.Server{Addr: addr, Handler: sandbox.Handler(sandbox.NewPiston(env("PISTON_URL", "http://localhost:2000")), log, 4)}
+		go func() { <-ctx.Done(); _ = srv.Shutdown(context.Background()) }()
+		log.Info("runner listening", "addr", addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Error("runner", "err", err)
+			os.Exit(1)
+		}
+		return
+	}
 
 	// Same DATABASE_URL as the API; strip SQLAlchemy's driver suffix if present.
 	dsn := strings.Replace(env("DATABASE_URL", "postgres://cracker:cracker@localhost:5432/cracker"), "postgresql+psycopg://", "postgres://", 1)
@@ -70,7 +85,9 @@ func main() {
 		Queues: map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 4}},
 		PeriodicJobs: []*river.PeriodicJob{
 			river.NewPeriodicJob(river.PeriodicInterval(20*time.Second),
-				func() (river.JobArgs, *river.InsertOpts) { return jobs.SweepSessionsArgs{}, &river.InsertOpts{MaxAttempts: 1} },
+				func() (river.JobArgs, *river.InsertOpts) {
+					return jobs.SweepSessionsArgs{}, &river.InsertOpts{MaxAttempts: 1}
+				},
 				&river.PeriodicJobOpts{RunOnStart: true}),
 		},
 		Workers: workers,

@@ -30,6 +30,9 @@ def include_object(obj, name, type_, reflected, compare_to):
     # River's tables are managed by River's own migrations (run by the Go worker).
     if type_ == "table" and name.startswith("river_"):
         return False
+    table = getattr(getattr(obj, "table", None), "name", "")
+    if table.startswith("river_"):
+        return False
     return True
 
 
@@ -79,7 +82,7 @@ def run_migrations_online() -> None:
 
     with connectable.connect() as connection:
         context.configure(
-            connection=connection, target_metadata=target_metadata
+            connection=connection, target_metadata=target_metadata, include_object=include_object
         )
 
         with context.begin_transaction():

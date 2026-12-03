@@ -8,10 +8,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
+from ..exercises import WORKSPACE_BY_STEP, interviewer_view, pick_exercise
 from ..deps import DB, CurrentUser, get_owned
 from ..errors import api_error
 from ..fake_script import script_for
-from ..models import AudioChunk, CvVersion, Evaluation, InterviewSession, Process, SessionEvent, Step
+from ..models import AudioChunk, CvVersion, Evaluation, Exercise, InterviewSession, Process, SessionEvent, Step
 from ..prompts import INTERVIEWER_VERSION, build_interviewer_prompt, prompt_version_id
 from ..queue import EvaluateSessionArgs, enqueue
 from ..quota import charge_session, minutes_status
@@ -55,6 +56,8 @@ def session_out(s: InterviewSession) -> SessionOut:
         step_type=s.config.get("step_type", ""),
         step_title=s.config.get("step_title", ""),
         provider=s.config.get("provider"),
+        workspace=s.config.get("workspace"),
+        exercise_id=s.config.get("exercise_id"),
     )
 
 
@@ -68,6 +71,12 @@ def _session(db: Session, session_id: uuid.UUID, user) -> InterviewSession:
     if not s:
         raise api_error(404, "not_found", "session not found")
     return s
+
+
+def _exercise_text(db: Session, s: InterviewSession) -> str | None:
+    ex_id = s.config.get("exercise_id")
+    ex = db.get(Exercise, uuid.UUID(ex_id)) if ex_id else None
+    return interviewer_view(ex, s.language) if ex else None
 
 
 def _require_client(s: InterviewSession, client_id: str) -> None:
@@ -88,6 +97,7 @@ def create_session(step_id: uuid.UUID, user: CurrentUser, db: DB):
     )
     if existing:
         return session_out(existing)
+    exercise = pick_exercise(db, step_type=st.type, level=p.level, company=p.company, process_id=p.id)
     s = InterviewSession(
         user_id=user.id,
         process_id=p.id,
@@ -102,6 +112,8 @@ def create_session(step_id: uuid.UUID, user: CurrentUser, db: DB):
             "interviewer_prompt_version": INTERVIEWER_VERSION,
             "interviewer_prompt_version_id": str(prompt_version_id(db, "interviewer", INTERVIEWER_VERSION) or ""),
             "segments": 0,
+            "exercise_id": str(exercise.id) if exercise else None,
+            "workspace": WORKSPACE_BY_STEP.get(st.type),
         },
     )
     db.add(s)
@@ -192,6 +204,7 @@ def start_session(
         instructions=s.config.get("instructions"),
         previous_turns=previous_turns,
         remaining_min=remaining_min,
+        exercise=_exercise_text(db, s),
     )
     try:
         cred = voice.mint(instructions=instructions, language=s.language)

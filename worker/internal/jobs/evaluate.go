@@ -42,6 +42,11 @@ type sessionCtx struct {
 	Instructions                 *string
 	Company, Role, Level, JD     *string
 	CV                           *string
+	// Phase 3 workspace: exercise, final code, last test run, whiteboard as text.
+	ExerciseTitle, ExerciseStatement *string
+	CodeLanguage, Code, BoardText    *string
+	LastRun                          []byte
+	Runs                             *int
 }
 
 type Turn struct {
@@ -177,13 +182,18 @@ func (w *EvaluateWorker) loadSession(ctx context.Context, id string) (*sessionCt
 		SELECT s.id::text, s.user_id::text, s.status, s.language, s.duration_min,
 		       st.type, st.title, st.instructions, p.company, p.role, p.level, p.jd_text,
 		       (SELECT cv.text FROM cv_versions cv WHERE cv.process_id = p.id AND cv.is_active
-		         ORDER BY cv.created_at DESC LIMIT 1)
+		         ORDER BY cv.created_at DESC LIMIT 1),
+		       COALESCE(ex.title->>s.language, ex.title->>'en'), COALESCE(ex.statement->>s.language, ex.statement->>'en'),
+		       ws.language, ws.code, ws.board_text, ws.last_run, ws.runs
 		FROM interview_sessions s
 		JOIN steps st ON st.id = s.step_id
 		JOIN processes p ON p.id = s.process_id
+		LEFT JOIN exercises ex ON ex.id::text = s.config->>'exercise_id'
+		LEFT JOIN session_workspaces ws ON ws.session_id = s.id
 		WHERE s.id = $1`, id).Scan(
 		&s.ID, &s.UserID, &s.Status, &s.Language, &s.DurationMin,
-		&s.StepType, &s.StepTitle, &s.Instructions, &s.Company, &s.Role, &s.Level, &s.JD, &s.CV)
+		&s.StepType, &s.StepTitle, &s.Instructions, &s.Company, &s.Role, &s.Level, &s.JD, &s.CV,
+		&s.ExerciseTitle, &s.ExerciseStatement, &s.CodeLanguage, &s.Code, &s.BoardText, &s.LastRun, &s.Runs)
 	if err != nil {
 		return nil, err
 	}
@@ -328,6 +338,7 @@ func buildUserPrompt(s *sessionCtx, dims []string, turns []Turn, d audio.Deliver
 	if s.Instructions != nil && *s.Instructions != "" {
 		fmt.Fprintf(&b, "<round_instructions>\n%s\n</round_instructions>\n", clip(*s.Instructions, 2000))
 	}
+	writeWorkspace(&b, s)
 	b.WriteString("<transcript>\n")
 	for _, t := range turns {
 		fmt.Fprintf(&b, "[t_ms=%d] %s: %s\n", t.TMs, strings.ToUpper(t.Speaker), t.Text)
@@ -337,6 +348,49 @@ func buildUserPrompt(s *sessionCtx, dims []string, turns []Turn, d audio.Deliver
 	fmt.Fprintf(&b, "<delivery_metrics>%s</delivery_metrics>\n", metrics)
 	b.WriteString("Use only t_ms values that start a CANDIDATE line in the transcript.")
 	return b.String()
+}
+
+// writeWorkspace adds what the candidate built: the exercise, the final code with its last
+// test run, and the whiteboard as text. Hidden test inputs never reach the model or the browser.
+func writeWorkspace(b *strings.Builder, s *sessionCtx) {
+	if s.ExerciseTitle != nil {
+		fmt.Fprintf(b, "<exercise title=%q>\n%s\n</exercise>\n", *s.ExerciseTitle, clip(deref(s.ExerciseStatement, ""), 4000))
+	}
+	if s.Code != nil && strings.TrimSpace(*s.Code) != "" {
+		fmt.Fprintf(b, "<final_code language=%q>\n%s\n</final_code>\n", deref(s.CodeLanguage, ""), clip(*s.Code, 20000))
+	}
+	if len(s.LastRun) > 0 {
+		var run struct {
+			Status string `json:"status"`
+			Passed int    `json:"passed"`
+			Total  int    `json:"total"`
+			Stderr string `json:"stderr"`
+			Tests  []struct {
+				Passed bool   `json:"passed"`
+				Hidden bool   `json:"hidden"`
+				Error  string `json:"error"`
+			} `json:"tests"`
+		}
+		if json.Unmarshal(s.LastRun, &run) == nil {
+			hiddenFailed := 0
+			for _, t := range run.Tests {
+				if t.Hidden && !t.Passed {
+					hiddenFailed++
+				}
+			}
+			runs := 0
+			if s.Runs != nil {
+				runs = *s.Runs
+			}
+			fmt.Fprintf(b, "<last_test_run status=%q passed=\"%d\" total=\"%d\" hidden_failed=\"%d\" runs_in_session=\"%d\">%s</last_test_run>\n",
+				run.Status, run.Passed, run.Total, hiddenFailed, runs, clip(run.Stderr, 1500))
+		}
+	} else if s.Code != nil && strings.TrimSpace(*s.Code) != "" {
+		b.WriteString("<last_test_run>The candidate never ran the tests.</last_test_run>\n")
+	}
+	if s.BoardText != nil && strings.TrimSpace(*s.BoardText) != "" {
+		fmt.Fprintf(b, "<whiteboard>\n%s\n</whiteboard>\n", clip(*s.BoardText, 8000))
+	}
 }
 
 func contentSchema(dims []string) map[string]any {

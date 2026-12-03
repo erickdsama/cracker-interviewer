@@ -203,3 +203,57 @@ class PromptVersion(Base):
     body: Mapped[str] = mapped_column(Text)
     rubric: Mapped[dict | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = created_at()
+
+
+class Exercise(Base):
+    """Exercise bank. Content is loaded from app/exercises/*.json at startup (upsert by slug), so the
+    files in the repo are the source of truth and edits ship with the code."""
+
+    __tablename__ = "exercises"
+    id: Mapped[uuid.UUID] = uuid_pk()
+    slug: Mapped[str] = mapped_column(String(80), unique=True)
+    kind: Mapped[str] = mapped_column(String(20), index=True)  # coding | system_design
+    difficulty: Mapped[str] = mapped_column(String(10))  # easy | medium | hard
+    topics: Mapped[list] = mapped_column(JSONB, default=list)
+    title: Mapped[dict] = mapped_column(JSONB)  # {"es": ..., "en": ...}
+    statement: Mapped[dict] = mapped_column(JSONB)
+    signature: Mapped[dict | None] = mapped_column(JSONB)  # coding only
+    compare: Mapped[str] = mapped_column(String(20), default="exact")
+    tests: Mapped[list] = mapped_column(JSONB, default=list)  # [{args, expected, hidden}]
+    reference: Mapped[dict] = mapped_column(JSONB, default=dict)  # never sent to the browser
+    focus: Mapped[list] = mapped_column(JSONB, default=list)  # system design: what to probe
+    follow_ups: Mapped[dict] = mapped_column(JSONB, default=dict)
+    source: Mapped[str] = mapped_column(String(80))
+    license: Mapped[str] = mapped_column(String(40))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
+
+
+class CompanyProfile(Base):
+    """What a company tends to ask: topic weights and difficulty mix, aggregated from public
+    frequency lists. Used only as a selection signal; no third-party problem text is stored."""
+
+    __tablename__ = "company_profiles"
+    key: Mapped[str] = mapped_column(String(160), primary_key=True)  # normalized company name
+    name: Mapped[str] = mapped_column(String(160))
+    topics: Mapped[dict] = mapped_column(JSONB, default=dict)  # {"Array": 0.21, ...} sums to 1
+    difficulty: Mapped[dict] = mapped_column(JSONB, default=dict)  # {"easy": 0.2, "medium": 0.6, "hard": 0.2}
+    source: Mapped[str] = mapped_column(String(200))
+    imported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class SessionWorkspace(Base):
+    """The candidate's latest code or diagram for a session, plus the last test run."""
+
+    __tablename__ = "session_workspaces"
+    session_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("interview_sessions.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = owner()
+    language: Mapped[str | None] = mapped_column(String(20))
+    code: Mapped[str | None] = mapped_column(Text)
+    board: Mapped[dict | None] = mapped_column(JSONB)
+    board_text: Mapped[str | None] = mapped_column(Text)
+    last_run: Mapped[dict | None] = mapped_column(JSONB)
+    runs: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)

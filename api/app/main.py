@@ -6,13 +6,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import get_settings
 from .db import SessionLocal
 from .prompts import seed_prompt_versions
-from .routers import auth, processes, sessions
+from .exercises import sync_bank
+from .routers import auth, processes, sessions, workspace
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     with SessionLocal() as db:
         seed_prompt_versions(db)
+        sync_bank(db)
     yield
 
 
@@ -25,7 +27,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth.router, processes.router, sessions.router):
+for r in (auth.router, processes.router, sessions.router, workspace.router):
     app.include_router(r, prefix="/v1")
 
 

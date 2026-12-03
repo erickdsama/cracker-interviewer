@@ -159,6 +159,8 @@ class SessionOut(ORM):
     step_type: str
     step_title: str
     provider: str | None = None
+    workspace: str | None = None  # editor | board | None (spoken only)
+    exercise_id: str | None = None
 
 
 class StartIn(BaseModel):
@@ -239,3 +241,63 @@ class EvaluationOut(ORM):
 
 class DisagreeIn(BaseModel):
     comment: str = Field(min_length=1, max_length=4000)
+
+
+# --- exercises and workspace ---
+class ExampleOut(BaseModel):
+    args: list
+    expected: object
+
+
+class ExerciseOut(BaseModel):
+    id: uuid.UUID
+    slug: str
+    kind: str
+    difficulty: str
+    topics: list[str]
+    title: str
+    statement: str
+    examples: list[ExampleOut] = []
+    hidden_tests: int = 0
+    starter: dict[str, str] = {}
+    signature: dict | None = None
+
+
+class WorkspaceIn(ClientIn):
+    language: Literal["python", "javascript", "typescript", "java", "go"] | None = None
+    code: str | None = Field(default=None, max_length=100_000)
+    board: dict | None = None
+    board_text: str | None = Field(default=None, max_length=20_000)
+
+
+class TestResultOut(BaseModel):
+    index: int
+    passed: bool
+    hidden: bool = False
+    args: list | None = None
+    expected: object | None = None
+    got: object | None = None
+    error: str | None = None
+
+
+class RunOut(BaseModel):
+    status: str  # passed | failed | compile_error | runtime_error | timeout
+    passed: int
+    total: int
+    tests: list[TestResultOut]
+    stdout: str = ""
+    stderr: str = ""
+    duration_ms: int = 0
+
+
+class WorkspaceOut(BaseModel):
+    language: str | None = None
+    code: str | None = None
+    board: dict | None = None
+    last_run: RunOut | None = None
+    runs: int = 0
+
+
+class RunIn(ClientIn):
+    language: Literal["python", "javascript", "typescript", "java", "go"]
+    code: str = Field(max_length=100_000)
