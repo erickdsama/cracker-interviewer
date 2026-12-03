@@ -265,3 +265,23 @@ func TestCompileErrorGo(t *testing.T) {
 		t.Fatalf("%+v", res)
 	}
 }
+
+// Compiler messages point at the line the candidate sees, not the generated file's.
+func TestCompileErrorLines(t *testing.T) {
+	cases := map[string]struct{ code, want string }{
+		"go":   {"package main\n\nimport \"strings\"\n\nfunc pairWithSum(nums []int, target int) []int {\n\treturn strings.Fields(\"\")\n}\n", "main.go:6:"},
+		"java": {"import java.util.*;\n\nclass Solution {\n  public int[] pairWithSum(int[] nums, int target) {\n    return \"x\";\n  }\n}\n", "Main.java:5:"},
+	}
+	for lang, c := range cases {
+		t.Run(lang, func(t *testing.T) {
+			bins := map[string][]string{"go": {"go"}, "java": {"javac", "java"}}[lang]
+			res, err := Run(context.Background(), executor(t, bins...), Request{Language: lang, Code: c.code, Signature: pairSig, Tests: pairCases})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if res.Status != "compile_error" || !strings.Contains(res.Stderr, c.want) {
+				t.Fatalf("want %q in compile error, got %s: %q", c.want, res.Status, res.Stderr)
+			}
+		})
+	}
+}

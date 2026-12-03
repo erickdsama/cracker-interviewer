@@ -9,7 +9,9 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -79,7 +81,7 @@ func Run(ctx context.Context, ex Executor, req Request) (*Result, error) {
 	}
 	res := &Result{Total: len(req.Tests), Tests: []TestResult{}, DurationMs: time.Since(start).Milliseconds()}
 	if out.CompileFailed {
-		res.Status, res.Stderr = "compile_error", clip(out.CompileOutput)
+		res.Status, res.Stderr = "compile_error", clip(editorLines(out.CompileOutput, files[0]))
 		return res, nil
 	}
 	stdout, payload, found := strings.Cut(out.Stdout, "\n"+Sentinel)
@@ -129,6 +131,20 @@ func Run(ctx context.Context, ex Executor, req Request) (*Result, error) {
 
 // Equal compares JSON values: numbers with a tolerance for doubles, null equal to [],
 // and with compare=unordered the top-level list order is ignored.
+var fileLine = regexp.MustCompile(`\b(Main\.java|main\.go)((?:\.java|\.go)?):(\d+)`)
+
+// editorLines rewrites "Main.java:65" in compiler output to the candidate's own line number.
+func editorLines(out string, f File) string {
+	return fileLine.ReplaceAllStringFunc(out, func(m string) string {
+		sub := fileLine.FindStringSubmatch(m)
+		n, _ := strconv.Atoi(sub[3])
+		if n > f.LineOffset {
+			n -= f.LineOffset
+		}
+		return fmt.Sprintf("%s:%d", sub[1], n)
+	})
+}
+
 func Equal(expected, got json.RawMessage, returns, compare string) bool {
 	var e, g any
 	if json.Unmarshal(expected, &e) != nil || json.Unmarshal(got, &g) != nil {
@@ -273,12 +289,12 @@ func (p *Piston) Execute(ctx context.Context, lang string, files []File) (*Exec,
 	// Piston's Go package has no compile stage either: `go run` prints build errors under
 	// "# command-line-arguments" and exits before the harness prints anything.
 	if lang == "go" && !ex.CompileFailed && strings.HasPrefix(r.Run.Stderr, "# command-line-arguments") && !strings.Contains(r.Run.Stdout, Sentinel) {
-		ex.CompileFailed, ex.CompileOutput = true, strings.ReplaceAll(r.Run.Stderr, "main.go.go", "main.go")
+		ex.CompileFailed, ex.CompileOutput = true, r.Run.Stderr
 	}
 	// Piston's Java package has no compile stage: the single-file launcher compiles on run
 	// and reports errors on stderr ending in "error: compilation failed".
 	if lang == "java" && !ex.CompileFailed && strings.Contains(r.Run.Stderr, "error: compilation failed") {
-		ex.CompileFailed, ex.CompileOutput = true, strings.ReplaceAll(r.Run.Stderr, "Main.java.java", "Main.java")
+		ex.CompileFailed, ex.CompileOutput = true, r.Run.Stderr
 	}
 	if r.Run.Code != nil {
 		ex.ExitCode = *r.Run.Code

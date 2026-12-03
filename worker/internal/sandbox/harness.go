@@ -94,6 +94,14 @@ func Program(lang, code string, sig Signature, cases []Case) ([]File, error) {
 type File struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	// LineOffset is how many lines the harness puts before the candidate's first line, so
+	// compiler messages can point at the line the candidate sees in the editor.
+	LineOffset int `json:"-"`
+}
+
+// blankLines replaces each match with as many newlines as it spans, keeping line numbers.
+func blankLines(re *regexp.Regexp, s string) string {
+	return re.ReplaceAllStringFunc(s, func(m string) string { return strings.Repeat("\n", strings.Count(m, "\n")) })
 }
 
 func argsJSON(cases []Case) string {
@@ -293,7 +301,7 @@ func javaProgram(code string, sig Signature, cases []Case) ([]File, error) {
 	// Piston runs Java with the single-file launcher (`java Main.java`), which starts the
 	// first class in the file, so Main goes first and the candidate's imports above it.
 	imports := strings.Join(javaImport.FindAllString(code, -1), "\n")
-	code = javaPackage.ReplaceAllString(javaImport.ReplaceAllString(code, ""), "")
+	code = blankLines(javaPackage, blankLines(javaImport, code))
 	var calls strings.Builder
 	for i, c := range cases {
 		args, err := callArgs("java", sig, c)
@@ -348,8 +356,9 @@ public class Main {
   }
 }
 
-` + code + "\n"
-	return []File{{Name: "Main.java", Content: src}}, nil
+`
+	offset := strings.Count(src, "\n")
+	return []File{{Name: "Main.java", Content: src + code + "\n", LineOffset: offset}}, nil
 }
 
 var (
@@ -370,9 +379,9 @@ func goProgram(code string, sig Signature, cases []Case) ([]File, error) {
 	for _, m := range goImportLine.FindAllStringSubmatch(code, -1) {
 		imports[strings.TrimSpace(m[1])] = true
 	}
-	body := goImportBlock.ReplaceAllString(code, "")
-	body = goImportLine.ReplaceAllString(body, "")
-	body = goPackage.ReplaceAllString(body, "")
+	body := blankLines(goImportBlock, code)
+	body = blankLines(goImportLine, body)
+	body = blankLines(goPackage, body)
 
 	var calls strings.Builder
 	for i, c := range cases {
@@ -387,7 +396,8 @@ func goProgram(code string, sig Signature, cases []Case) ([]File, error) {
 		imp.WriteString("\t" + k + "\n")
 	}
 	// interface{} rather than any: Piston's Go package is 1.16.
-	src := "package main\n\nimport (\n" + imp.String() + ")\n\nvar _ = json.Marshal\nvar _ = fmt.Sprint\n" + body + `
+	head := "package main\n\nimport (\n" + imp.String() + ")\n\nvar _ = json.Marshal\nvar _ = fmt.Sprint\n"
+	src := head + body + `
 
 func __crackerRun(i int, f func() interface{}) (r map[string]interface{}) {
 	defer func() {
@@ -407,5 +417,5 @@ func main() {
 	fmt.Println("\n` + Sentinel + `" + string(b))
 }
 `
-	return []File{{Name: "main.go", Content: src}}, nil
+	return []File{{Name: "main.go", Content: src, LineOffset: strings.Count(head, "\n")}}, nil
 }
