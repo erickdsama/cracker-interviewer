@@ -9,6 +9,9 @@ export type StartOut = Schemas["StartOut"];
 export type Evaluation = Schemas["EvaluationOut"];
 export type Me = Schemas["UserOut"];
 export type Minutes = Schemas["MinutesOut"];
+export type Exercise = Schemas["ExerciseOut"];
+export type Workspace = Schemas["WorkspaceOut"];
+export type RunResult = Schemas["RunOut"];
 
 const TOKEN_KEY = "cracker.token";
 

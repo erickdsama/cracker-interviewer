@@ -32,6 +32,8 @@ type EventType =
 interface Provider {
   connect(): Promise<void>;
   wrapUp(): void;
+  /** Silent context for the interviewer (code, test results, diagram). */
+  notify(text: string): void;
   close(): void;
   /** Loudness of the interviewer's audio, 0..1. */
   outputLevel(): number;
@@ -259,6 +261,13 @@ export class VoiceEngine {
     return this.userSpeaking;
   }
 
+  /** Shares what the candidate is building, tagged [code], [tests] or [diagram]. Only while live. */
+  share(tag: "code" | "tests" | "diagram", text: string): boolean {
+    if (this.state.phase !== "live" || !this.provider) return false;
+    this.provider.notify(`[${tag}]\n${text}`);
+    return true;
+  }
+
   private tick() {
     if (this.state.phase !== "live") return;
     const remaining = Math.max(0, this.remainingAtConnect - (performance.now() - this.connectedAt));
@@ -466,6 +475,14 @@ class OpenAIRealtime implements Provider {
     });
   }
 
+  notify(text: string) {
+    // A system item with no response.create: the interviewer reads it and stays quiet until the candidate speaks.
+    this.send({
+      type: "conversation.item.create",
+      item: { type: "message", role: "system", content: [{ type: "input_text", text }] },
+    });
+  }
+
   outputLevel() {
     if (!this.outAnalyser) return 0;
     this.outAnalyser.getFloatTimeDomainData(this.buf);
@@ -552,6 +569,10 @@ class BrowserScript implements Provider {
 
   wrapUp() {
     this.wrap = true;
+  }
+
+  notify() {
+    /* the scripted dev interviewer doesn't read the workspace */
   }
 
   outputLevel() {

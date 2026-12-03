@@ -257,7 +257,6 @@ function Plan({ process, onActivated }: { process: Process; onActivated: () => v
                   <span className="title">{s.title}</span>
                   {s.last_score != null && <span className="pill green">{s.last_score.toFixed(1)}</span>}
                 </div>
-                {!s.spoken_only && <span className="muted small">{t("plan.needsEditor")}</span>}
               </div>
               <div className="actions">
                 <div className="seg">

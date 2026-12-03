@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, call, type Me, type Session, type Step } from "../api/client";
+import { api, call, type Exercise, type Me, type Session, type Step, type Workspace } from "../api/client";
 import { useI18n } from "../i18n";
 import { fmtClock } from "../lib/catalog";
 import { useAsync } from "../lib/useAsync";
 import { VoiceEngine } from "../lib/voice";
 
 const CLOSED = ["closing", "evaluating", "evaluated", "failed"];
+const CodeWorkspace = lazy(() => import("../components/CodeWorkspace"));
+const BoardWorkspace = lazy(() => import("../components/BoardWorkspace"));
 
 export default function VoiceSession() {
   const { id } = useParams();
@@ -16,7 +18,16 @@ export default function VoiceSession() {
       call(api.GET("/v1/processes/{process_id}/steps", { params: { path: { process_id: session.process_id } } })),
       call(api.GET("/v1/me")),
     ]);
-    return { session, steps, me };
+    let exercise: Exercise | null = null;
+    let workspace: Workspace | null = null;
+    if (session.workspace) {
+      const path = { params: { path: { session_id: session.id } } };
+      [exercise, workspace] = await Promise.all([
+        session.exercise_id ? call(api.GET("/v1/sessions/{session_id}/exercise", path)) : Promise.resolve(null),
+        call(api.GET("/v1/sessions/{session_id}/workspace", path)),
+      ]);
+    }
+    return { session, steps, me, exercise, workspace };
   }, [id]);
   const { t } = useI18n();
   if (data.error) return <div className="center-page notice error">{t("common.error")}</div>;
@@ -24,7 +35,19 @@ export default function VoiceSession() {
   return <Room key={data.data.session.id} {...data.data} />;
 }
 
-function Room({ session, steps, me }: { session: Session; steps: Step[]; me: Me }) {
+function Room({
+  session,
+  steps,
+  me,
+  exercise,
+  workspace,
+}: {
+  session: Session;
+  steps: Step[];
+  me: Me;
+  exercise: Exercise | null;
+  workspace: Workspace | null;
+}) {
   const { t } = useI18n();
   const nav = useNavigate();
   const engine = useMemo(
@@ -84,8 +107,11 @@ function Room({ session, steps, me }: { session: Session; steps: Step[]; me: Me 
           : t("voice.ready");
   const stateColor = orbClass === "interviewer" ? "var(--amber)" : orbClass === "user" ? "var(--blue)" : "var(--muted)";
 
+  const hasWorkspace = !!session.workspace && !!workspace;
+  const readOnly = closed || st.phase === "finishing" || st.phase === "finished";
+
   return (
-    <div className="voice" style={{ "--state-color": stateColor } as CSSProperties}>
+    <div className={`voice ${hasWorkspace ? "with-ws" : ""}`} style={{ "--state-color": stateColor } as CSSProperties}>
       <header className="voice-head">
         <Link to={`/processes/${session.process_id}`} className="muted small">
           ← {t("voice.back")}
@@ -111,6 +137,20 @@ function Room({ session, steps, me }: { session: Session; steps: Step[]; me: Me 
           {fmtClock(st.remainingMs)} {t("voice.remaining")}
         </span>
       </header>
+
+      {hasWorkspace && (
+        <main className="ws-main">
+          <Suspense fallback={<div className="center-page muted">{t("common.loading")}</div>}>
+            {session.workspace === "editor" && exercise ? (
+              <CodeWorkspace session={session} exercise={exercise} initial={workspace!} engine={engine} readOnly={readOnly} />
+            ) : session.workspace === "board" ? (
+              <BoardWorkspace session={session} exercise={exercise} initial={workspace!} engine={engine} readOnly={readOnly} />
+            ) : (
+              <div className="center-page muted">{t("ws.noExercise")}</div>
+            )}
+          </Suspense>
+        </main>
+      )}
 
       <section className="voice-center">
         <h2 style={{ margin: 0 }}>{session.step_title}</h2>

@@ -469,6 +469,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sessions/{session_id}/exercise": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Exercise */
+        get: operations["get_exercise_v1_sessions__session_id__exercise_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{session_id}/workspace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workspace */
+        get: operations["get_workspace_v1_sessions__session_id__workspace_get"];
+        /** Save Workspace */
+        put: operations["save_workspace_v1_sessions__session_id__workspace_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sessions/{session_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run */
+        post: operations["run_v1_sessions__session_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -582,6 +634,54 @@ export interface components {
             client_id: string;
             /** Events */
             events: components["schemas"]["EventIn"][];
+        };
+        /** ExampleOut */
+        ExampleOut: {
+            /** Args */
+            args: unknown[];
+            /** Expected */
+            expected: unknown;
+        };
+        /** ExerciseOut */
+        ExerciseOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Slug */
+            slug: string;
+            /** Kind */
+            kind: string;
+            /** Difficulty */
+            difficulty: string;
+            /** Topics */
+            topics: string[];
+            /** Title */
+            title: string;
+            /** Statement */
+            statement: string;
+            /**
+             * Examples
+             * @default []
+             */
+            examples: components["schemas"]["ExampleOut"][];
+            /**
+             * Hidden Tests
+             * @default 0
+             */
+            hidden_tests: number;
+            /**
+             * Starter
+             * @default {}
+             */
+            starter: {
+                [key: string]: string;
+            };
+            /** Signature */
+            signature?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -726,6 +826,44 @@ export interface components {
             /** Status */
             status?: ("draft" | "active" | "archived") | null;
         };
+        /** RunIn */
+        RunIn: {
+            /** Client Id */
+            client_id: string;
+            /**
+             * Language
+             * @enum {string}
+             */
+            language: "python" | "javascript" | "typescript" | "java" | "go";
+            /** Code */
+            code: string;
+        };
+        /** RunOut */
+        RunOut: {
+            /** Status */
+            status: string;
+            /** Passed */
+            passed: number;
+            /** Total */
+            total: number;
+            /** Tests */
+            tests: components["schemas"]["TestResultOut"][];
+            /**
+             * Stdout
+             * @default
+             */
+            stdout: string;
+            /**
+             * Stderr
+             * @default
+             */
+            stderr: string;
+            /**
+             * Duration Ms
+             * @default 0
+             */
+            duration_ms: number;
+        };
         /** SessionOut */
         SessionOut: {
             /**
@@ -770,6 +908,10 @@ export interface components {
             step_title: string;
             /** Provider */
             provider?: string | null;
+            /** Workspace */
+            workspace?: string | null;
+            /** Exercise Id */
+            exercise_id?: string | null;
         };
         /** SignupIn */
         SignupIn: {
@@ -876,6 +1018,26 @@ export interface components {
             /** Instructions */
             instructions?: string | null;
         };
+        /** TestResultOut */
+        TestResultOut: {
+            /** Index */
+            index: number;
+            /** Passed */
+            passed: boolean;
+            /**
+             * Hidden
+             * @default false
+             */
+            hidden: boolean;
+            /** Args */
+            args?: unknown[] | null;
+            /** Expected */
+            expected?: unknown | null;
+            /** Got */
+            got?: unknown | null;
+            /** Error */
+            error?: string | null;
+        };
         /** TokenOut */
         TokenOut: {
             /** Access Token */
@@ -945,6 +1107,38 @@ export interface components {
             connect_url: string;
             /** Script */
             script?: string[] | null;
+        };
+        /** WorkspaceIn */
+        WorkspaceIn: {
+            /** Client Id */
+            client_id: string;
+            /** Language */
+            language?: ("python" | "javascript" | "typescript" | "java" | "go") | null;
+            /** Code */
+            code?: string | null;
+            /** Board */
+            board?: {
+                [key: string]: unknown;
+            } | null;
+            /** Board Text */
+            board_text?: string | null;
+        };
+        /** WorkspaceOut */
+        WorkspaceOut: {
+            /** Language */
+            language?: string | null;
+            /** Code */
+            code?: string | null;
+            /** Board */
+            board?: {
+                [key: string]: unknown;
+            } | null;
+            last_run?: components["schemas"]["RunOut"] | null;
+            /**
+             * Runs
+             * @default 0
+             */
+            runs: number;
         };
     };
     responses: never;
@@ -2076,6 +2270,146 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_exercise_v1_sessions__session_id__exercise_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExerciseOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_v1_sessions__session_id__workspace_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_workspace_v1_sessions__session_id__workspace_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_v1_sessions__session_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOut"];
+                };
             };
             /** @description Validation Error */
             422: {
