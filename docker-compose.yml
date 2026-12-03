@@ -1,0 +1,107 @@
+# The whole app: web (nginx), API (FastAPI), worker (Go/River), audio (Rust/Whisper),
+# code sandbox (Piston + Go runner) and Postgres.
+#
+#   cp .env.example .env   # add keys if you want real voice / Claude
+#   docker compose up --build
+#   open http://localhost:8080
+#
+# For frontend work with hot reload, run `npm run dev` in web/ instead (http://localhost:5173).
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: cracker
+      POSTGRES_PASSWORD: cracker
+      POSTGRES_DB: cracker
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cracker"]
+      interval: 2s
+      retries: 30
+
+  # Creates River's tables before the API can enqueue jobs.
+  river-migrate:
+    build: ./worker
+    command: ["migrate"]
+    environment:
+      DATABASE_URL: postgres://cracker:cracker@db:5432/cracker
+    depends_on:
+      db: {condition: service_healthy}
+
+  api:
+    build: ./api
+    env_file: [{path: .env, required: false}]
+    environment:
+      DATABASE_URL: postgresql+psycopg://cracker:cracker@db:5432/cracker
+      STORAGE_DIR: /data
+      CORS_ORIGINS: '["http://localhost:5173", "http://localhost:8080"]'
+      RUNNER_URL: http://runner:8092
+    ports: ["8000:8000"]
+    volumes: [files:/data]
+    depends_on:
+      river-migrate: {condition: service_completed_successfully}
+
+  worker:
+    build: ./worker
+    env_file: [{path: .env, required: false}]
+    environment:
+      DATABASE_URL: postgres://cracker:cracker@db:5432/cracker
+      STORAGE_DIR: /data
+      AUDIO_URL: http://audio:8090
+    volumes: [files:/data]
+    depends_on:
+      river-migrate: {condition: service_completed_successfully}
+      api: {condition: service_started}
+
+  audio:
+    build: ./audio
+    environment:
+      STORAGE_DIR: /data
+      WHISPER_MODEL: /models/ggml-small.bin
+    volumes:
+      - files:/data:ro
+      - ./audio/models:/models:ro
+
+  web:
+    build: ./web
+    ports: ["8080:80"]
+    depends_on:
+      api: {condition: service_started}
+
+  # Code execution. Piston isolates each run (no network, CPU/memory/time limits) and needs
+  # privileged mode for its own sandboxing. Only the runner can reach it.
+  piston:
+    image: ghcr.io/engineer-man/piston:latest
+    privileged: true
+    # To run the sandbox tests against it: add ports: ["2000:2000"] and see README.md#tests.
+    # Piston's defaults are 3 s per run and 1 KB of output; the runner asks for 4 s and its
+    # harness prints one JSON line per test, so raise both limits.
+    environment:
+      PISTON_RUN_TIMEOUT: "5000"
+      PISTON_RUN_CPU_TIME: "5000"
+      PISTON_OUTPUT_MAX_SIZE: "65536"
+    volumes: [piston-packages:/piston/packages]
+    tmpfs: ["/piston/jobs:exec,uid=1000,gid=1000,mode=711", "/tmp:exec"]
+
+  # Installs the language runtimes once (downloaded from Piston's GitHub releases, kept in a volume).
+  piston-packages:
+    image: curlimages/curl:8.11.1
+    entrypoint: ["sh", "/install.sh"]
+    volumes: [./worker/piston-packages.sh:/install.sh:ro]
+    depends_on: [piston]
+
+  # Builds the test harness per language, calls Piston and grades the results.
+  runner:
+    build: ./worker
+    command: ["runner"]
+    environment:
+      PISTON_URL: http://piston:2000
+      RUNNER_BIND: ":8092"
+    depends_on:
+      piston-packages: {condition: service_completed_successfully}
+
+volumes:
+  pgdata:
+  files:
+  piston-packages:
