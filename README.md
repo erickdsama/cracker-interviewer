@@ -21,7 +21,12 @@ open http://localhost:8080
 
 That starts Postgres, the API, the worker, the audio service, the code sandbox (Piston plus the Go runner)
 and the web app. The first start installs the Piston runtimes for Python, JavaScript, TypeScript, Java and Go
-(a few hundred MB from Piston's GitHub releases, kept in a volume).
+(a few hundred MB from Piston's GitHub releases, kept in a volume). TypeScript runs on Deno, because
+Piston's own TypeScript package compiles for ES5 and rejects `Map`/`Set`.
+
+Piston sandboxes runs with Linux cgroup v2. Docker Desktop (macOS, Windows) and current Linux
+distributions have it; on a Linux host still on cgroup v1 or the hybrid mode, the `piston` container
+exits with "Cgroup v2 not found" and code runs answer "sandbox unavailable".
 
 Without keys it runs in development mode: the interviewer reads sample questions with the browser's voice,
 the transcript is simulated and the evaluation is canned. Set `VOICE_PROVIDER=openai`, `LLM_PROVIDER=anthropic`
@@ -39,6 +44,7 @@ cd web && npm install && npm run dev  # http://localhost:5173, proxies /v1 to ht
 ```sh
 cd api && uv run pytest               # needs a Postgres database named cracker_test
 cd worker && go test ./...            # harness tests use local python3, node, javac and go when installed
+cd worker && PISTON_URL=http://localhost:2000 go test ./internal/sandbox/   # same tests against Piston
 cd audio && cargo test
 cd web && npm run typecheck
 ```

@@ -74,6 +74,13 @@ services:
   piston:
     image: ghcr.io/engineer-man/piston:latest
     privileged: true
+    # To run the sandbox tests against it: add ports: ["2000:2000"] and see README.md#tests.
+    # Piston's defaults are 3 s per run and 1 KB of output; the runner asks for 4 s and its
+    # harness prints one JSON line per test, so raise both limits.
+    environment:
+      PISTON_RUN_TIMEOUT: "5000"
+      PISTON_RUN_CPU_TIME: "5000"
+      PISTON_OUTPUT_MAX_SIZE: "65536"
     volumes: [piston-packages:/piston/packages]
     tmpfs: ["/piston/jobs:exec,uid=1000,gid=1000,mode=711", "/tmp:exec"]
 

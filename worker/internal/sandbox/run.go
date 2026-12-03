@@ -27,6 +27,7 @@ type Exec struct {
 	ExitCode      int
 	Signal        string // e.g. SIGKILL on timeout / memory
 	TimedOut      bool
+	OutputLimit   bool // the program printed more than the sandbox keeps
 }
 
 type Request struct {
@@ -88,7 +89,10 @@ func Run(ctx context.Context, ex Executor, req Request) (*Result, error) {
 	res.Stdout, res.Stderr = clip(stdout), clip(out.Stderr)
 	if !found {
 		res.Status = "runtime_error"
-		if out.TimedOut || out.Signal == "SIGKILL" {
+		switch {
+		case out.OutputLimit:
+			res.Stderr = clip(strings.TrimSpace(out.Stderr + "\nOutput limit exceeded: print less (debug prints count too)."))
+		case out.TimedOut || out.Signal == "SIGKILL":
 			res.Status = "timeout"
 		}
 		return res, nil
@@ -205,10 +209,26 @@ func NewPiston(url string) *Piston {
 	return &Piston{URL: strings.TrimRight(url, "/"), HTTP: &http.Client{Timeout: 30 * time.Second}}
 }
 
+// pistonRuntimes pins the Piston package behind each editor language (installed by
+// piston-packages.sh). TypeScript runs on Deno: Piston's own "typescript" package calls
+// `tsc *.ts` with no options, which targets ES5 without the ES2015 lib, so Map, Set and
+// for..of over them fail to compile.
+var pistonRuntimes = map[string][2]string{
+	"python":     {"python", "3.12.0"},
+	"javascript": {"javascript", "20.11.1"},
+	"typescript": {"deno", "1.32.3"},
+	"java":       {"java", "15.0.2"},
+	"go":         {"go", "1.16.2"},
+}
+
 func (p *Piston) Execute(ctx context.Context, lang string, files []File) (*Exec, error) {
+	rt, ok := pistonRuntimes[lang]
+	if !ok {
+		return nil, fmt.Errorf("unsupported language %q", lang)
+	}
 	body, _ := json.Marshal(map[string]any{
-		"language":             lang,
-		"version":              "*",
+		"language":             rt[0],
+		"version":              rt[1],
 		"files":                files,
 		"compile_timeout":      10_000,
 		"run_timeout":          4_000,
@@ -240,6 +260,7 @@ func (p *Piston) Execute(ctx context.Context, lang string, files []File) (*Exec,
 			Stderr string  `json:"stderr"`
 			Code   *int    `json:"code"`
 			Signal *string `json:"signal"`
+			Status string  `json:"status"` // TO timeout, OL/EL stdout/stderr too long (isolate-based Piston)
 		} `json:"run"`
 	}
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -249,12 +270,29 @@ func (p *Piston) Execute(ctx context.Context, lang string, files []File) (*Exec,
 	if r.Compile != nil && r.Compile.Code != nil && *r.Compile.Code != 0 {
 		ex.CompileFailed, ex.CompileOutput = true, r.Compile.Output
 	}
+	// Piston's Go package has no compile stage either: `go run` prints build errors under
+	// "# command-line-arguments" and exits before the harness prints anything.
+	if lang == "go" && !ex.CompileFailed && strings.HasPrefix(r.Run.Stderr, "# command-line-arguments") && !strings.Contains(r.Run.Stdout, Sentinel) {
+		ex.CompileFailed, ex.CompileOutput = true, strings.ReplaceAll(r.Run.Stderr, "main.go.go", "main.go")
+	}
+	// Piston's Java package has no compile stage: the single-file launcher compiles on run
+	// and reports errors on stderr ending in "error: compilation failed".
+	if lang == "java" && !ex.CompileFailed && strings.Contains(r.Run.Stderr, "error: compilation failed") {
+		ex.CompileFailed, ex.CompileOutput = true, strings.ReplaceAll(r.Run.Stderr, "Main.java.java", "Main.java")
+	}
 	if r.Run.Code != nil {
 		ex.ExitCode = *r.Run.Code
 	}
 	if r.Run.Signal != nil {
 		ex.Signal = *r.Run.Signal
-		ex.TimedOut = ex.Signal == "SIGKILL"
+	}
+	switch r.Run.Status {
+	case "OL", "EL":
+		ex.OutputLimit = true
+	case "TO":
+		ex.TimedOut = true
+	case "":
+		ex.TimedOut = ex.Signal == "SIGKILL" // older Piston without status
 	}
 	return ex, nil
 }

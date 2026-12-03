@@ -10,7 +10,8 @@ import (
 // Every exercise in the bank: its reference solution passes its own tests through the harness,
 // and its test values turn into valid literals for every language.
 func TestExerciseBank(t *testing.T) {
-	need(t, "python3")
+	exe := executor(t, "python3")
+	_, piston := os.LookupEnv("PISTON_URL")
 	data, err := os.ReadFile("../../../api/app/exercises/coding.json")
 	if err != nil {
 		t.Skip("exercise bank not found:", err)
@@ -39,12 +40,18 @@ func TestExerciseBank(t *testing.T) {
 					t.Fatalf("%s: %v", lang, err)
 				}
 			}
-			res, err := Run(context.Background(), localExec{t}, Request{Language: "python", Code: ex.Reference["python"], Signature: ex.Signature, Tests: cases, Compare: ex.Compare})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if res.Status != "passed" {
-				t.Fatalf("%+v", res)
+			// Locally only Python is checked; against Piston every reference solution runs.
+			for lang, code := range ex.Reference {
+				if lang != "python" && !piston {
+					continue
+				}
+				res, err := Run(context.Background(), exe, Request{Language: lang, Code: code, Signature: ex.Signature, Tests: cases, Compare: ex.Compare})
+				if err != nil {
+					t.Fatalf("%s: %v", lang, err)
+				}
+				if res.Status != "passed" {
+					t.Errorf("%s: status=%s stdout=%q stderr=%q tests=%+v", lang, res.Status, res.Stdout, res.Stderr, res.Tests)
+				}
 			}
 		})
 	}

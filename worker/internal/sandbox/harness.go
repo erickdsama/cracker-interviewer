@@ -283,8 +283,17 @@ func callArgs(lang string, sig Signature, c Case) (string, error) {
 
 var javaPublicSolution = regexp.MustCompile(`(?m)^(\s*)public\s+(final\s+)?class\s+Solution\b`)
 
+var (
+	javaImport  = regexp.MustCompile(`(?m)^[ \t]*import[ \t]+(static[ \t]+)?[\w.]+(\.\*)?[ \t]*;[ \t]*$`)
+	javaPackage = regexp.MustCompile(`(?m)^[ \t]*package[ \t]+[\w.]+[ \t]*;[ \t]*$`)
+)
+
 func javaProgram(code string, sig Signature, cases []Case) ([]File, error) {
 	code = javaPublicSolution.ReplaceAllString(code, "${1}${2}class Solution")
+	// Piston runs Java with the single-file launcher (`java Main.java`), which starts the
+	// first class in the file, so Main goes first and the candidate's imports above it.
+	imports := strings.Join(javaImport.FindAllString(code, -1), "\n")
+	code = javaPackage.ReplaceAllString(javaImport.ReplaceAllString(code, ""), "")
 	var calls strings.Builder
 	for i, c := range cases {
 		args, err := callArgs("java", sig, c)
@@ -295,7 +304,7 @@ func javaProgram(code string, sig Signature, cases []Case) ([]File, error) {
 			"    catch (Throwable e) { out.append(sep).append(\"{\\\"i\\\":%d,\\\"error\\\":\").append(json(e.toString())).append(\"}\"); }\n"+
 			"    sep = \",\";\n", sig.Name, args, i, i)
 	}
-	src := code + `
+	src := imports + `
 
 public class Main {
   public static void main(String[] argv) {
@@ -338,7 +347,8 @@ public class Main {
     return json(o.toString());
   }
 }
-`
+
+` + code + "\n"
 	return []File{{Name: "Main.java", Content: src}}, nil
 }
 

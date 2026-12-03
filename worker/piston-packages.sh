@@ -14,7 +14,7 @@ install() {
 
 install python 3.12.0
 install node 20.11.1
-install typescript 5.0.3
+install deno 1.32.3  # runs TypeScript (see pistonRuntimes in internal/sandbox/run.go)
 install java 15.0.2
 install go 1.16.2
 

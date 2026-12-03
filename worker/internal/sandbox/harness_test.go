@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +67,16 @@ func need(t *testing.T, bins ...string) {
 			t.Skipf("%s not installed", b)
 		}
 	}
+}
+
+// executor picks the backend for a test: the real Piston sandbox when PISTON_URL is set
+// (e.g. PISTON_URL=http://localhost:2000 go test ./internal/sandbox/), local toolchains otherwise.
+func executor(t *testing.T, bins ...string) Executor {
+	if u := os.Getenv("PISTON_URL"); u != "" {
+		return NewPiston(u)
+	}
+	need(t, bins...)
+	return localExec{t}
 }
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }
@@ -146,8 +157,7 @@ func TestHarnessAllLanguagesPass(t *testing.T) {
 	bins := map[string][]string{"python": {"python3"}, "javascript": {"node"}, "typescript": {"node"}, "java": {"javac", "java"}, "go": {"go"}}
 	for _, lang := range Languages {
 		t.Run(lang, func(t *testing.T) {
-			need(t, bins[lang]...)
-			res, err := Run(context.Background(), localExec{t}, Request{Language: lang, Code: pairSolutions[lang], Signature: pairSig, Tests: pairCases})
+			res, err := Run(context.Background(), executor(t, bins[lang]...), Request{Language: lang, Code: pairSolutions[lang], Signature: pairSig, Tests: pairCases})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -159,14 +169,14 @@ func TestHarnessAllLanguagesPass(t *testing.T) {
 }
 
 func TestHarnessReportsFailuresAndErrors(t *testing.T) {
-	need(t, "python3")
+	ex := executor(t, "python3")
 	code := `
 def pair_with_sum(nums, target):
     if target == 99:
         raise ValueError("boom")
     return [1, 0]
 `
-	res, err := Run(context.Background(), localExec{t}, Request{Language: "python", Code: code, Signature: pairSig, Tests: pairCases, Compare: "exact"})
+	res, err := Run(context.Background(), ex, Request{Language: "python", Code: code, Signature: pairSig, Tests: pairCases, Compare: "exact"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,15 +184,14 @@ def pair_with_sum(nums, target):
 		t.Fatalf("%+v", res)
 	}
 	// Same answer passes when order doesn't matter.
-	res, _ = Run(context.Background(), localExec{t}, Request{Language: "python", Code: code, Signature: pairSig, Tests: pairCases[:1], Compare: "unordered"})
+	res, _ = Run(context.Background(), ex, Request{Language: "python", Code: code, Signature: pairSig, Tests: pairCases[:1], Compare: "unordered"})
 	if res.Status != "passed" {
 		t.Fatalf("unordered: %+v", res)
 	}
 }
 
 func TestCompileErrorJava(t *testing.T) {
-	need(t, "javac", "java")
-	res, err := Run(context.Background(), localExec{t}, Request{Language: "java", Code: "class Solution { int[] pairWithSum(int[] a, int t) { return a } }", Signature: pairSig, Tests: pairCases})
+	res, err := Run(context.Background(), executor(t, "javac", "java"), Request{Language: "java", Code: "class Solution { int[] pairWithSum(int[] a, int t) { return a } }", Signature: pairSig, Tests: pairCases})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +201,7 @@ func TestCompileErrorJava(t *testing.T) {
 }
 
 func TestTypedLiterals(t *testing.T) {
-	need(t, "go", "javac", "java")
+	ex := executor(t, "go", "javac", "java")
 	sig := Signature{Name: "groupWords", Params: []Param{{"words", "string[]"}, {"grid", "int[][]"}, {"ratio", "double"}, {"big", "long"}, {"flag", "bool"}}, Returns: "string[][]"}
 	cases := []Case{{Args: []json.RawMessage{raw(`["a\"b","ñ","x\\y"]`), raw("[[1,2],[3]]"), raw("2"), raw("9000000000"), raw("true")}, Expected: raw(`[["a\"b"],["ñ","x\\y"]]`)}}
 	solutions := map[string]string{
@@ -206,7 +215,7 @@ func TestTypedLiterals(t *testing.T) {
 } }`,
 	}
 	for lang, code := range solutions {
-		res, err := Run(context.Background(), localExec{t}, Request{Language: lang, Code: code, Signature: sig, Tests: cases})
+		res, err := Run(context.Background(), ex, Request{Language: lang, Code: code, Signature: sig, Tests: cases})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -225,5 +234,34 @@ func TestEqual(t *testing.T) {
 	}
 	if Equal(raw("[1,2]"), raw("[2,1]"), "int[]", "exact") || !Equal(raw("[[1,2],[3]]"), raw("[[3],[1,2]]"), "int[][]", "unordered") {
 		t.Error("order handling")
+	}
+}
+
+func TestOutputLimitIsNotATimeout(t *testing.T) {
+	ex := fakeExec{&Exec{Stdout: "xxxx", Signal: "SIGKILL", OutputLimit: true}}
+	res, err := Run(context.Background(), ex, Request{Language: "python", Code: pairSolutions["python"], Signature: pairSig, Tests: pairCases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "runtime_error" || !strings.Contains(res.Stderr, "Output limit") {
+		t.Fatalf("%+v", res)
+	}
+}
+
+type fakeExec struct{ out *Exec }
+
+func (f fakeExec) Execute(context.Context, string, []File) (*Exec, error) { return f.out, nil }
+
+// Against Piston (PISTON_URL set): a Go build error is a compile error, not a runtime error.
+func TestCompileErrorGo(t *testing.T) {
+	res, err := Run(context.Background(), executor(t, "go"), Request{Language: "go", Code: "func pairWithSum(nums []int, target int) []int { return x }", Signature: pairSig, Tests: pairCases})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Status != "compile_error" && res.Status != "runtime_error" {
+		t.Fatalf("%+v", res)
+	}
+	if os.Getenv("PISTON_URL") != "" && res.Status != "compile_error" {
+		t.Fatalf("%+v", res)
 	}
 }
